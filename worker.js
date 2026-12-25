@@ -14,10 +14,12 @@ const PRODUCTS=[
 ['接码服务','ChatGPT接码·一次性',5.07],['接码服务','ChatGPT接码·长效（最少21天）',12.87],['接码服务','Claude接码·一次性',7.67],['接码服务','Claude接码·长效（最少21天）',11.57],['接码服务','Gmail接码·一次性',12.87],['接码服务','Gmail接码·长效（最少27天）',16.77],['接码服务','Instagram接码·一次性',5.07],['接码服务','Instagram接码·长效（最少20天）',10.27],['接码服务','Facebook接码·一次性',11.57],['接码服务','Facebook接码·长效（最少21天）',11.57],['接码服务','TikTok接码·一次性',5.07],['接码服务','TikTok接码·长效（最少16天）',8.97],['接码服务','Apple接码·一次性',5.07],['接码服务','Apple接码·长效（最少21天）',11.57],['接码服务','X接码·一次性',5.07],
 ['IP专区','美国原生ISP IP',38.87],['IP专区','日本原生ISP IP',40.04],['IP专区','新加坡原生ISP IP',39.26],['IP专区','德国原生ISP IP',38.48],['IP专区','香港原生ISP IP',38.09]
 ].map((p,i)=>({id:i+1,cat:p[0],name:p[1],price:p[2],stock:999,desc:'自动发货，质保以商品标注为准，交付后即检查。'}));
-const fresh=()=>({products:JSON.parse(JSON.stringify(PRODUCTS)),members:[],orders:[],settings:{wechatQr:'',alipayQr:'',wechatAccount:'',alipayAccount:'',service:'@TL8188'},sessions:{}});
+// 同步商品时改 PRODUCTS 必须同时改 PRODUCTS_VERSION，KV 里旧商品才会换新（会员/订单/设置不动）
+const PRODUCTS_VERSION='2026-12-25-sync1';
+const fresh=()=>({products:JSON.parse(JSON.stringify(PRODUCTS)),productsVersion:PRODUCTS_VERSION,members:[],orders:[],settings:{wechatQr:'',alipayQr:'',wechatAccount:'',alipayAccount:'',service:'@TL8188'},sessions:{}});
 let memDb=null;
 async function loadDb(env){
-  if(env && env.DB){ try{ const v=await env.DB.get('db'); if(v) return JSON.parse(v); }catch(e){} return fresh(); }
+  if(env && env.DB){ try{ const v=await env.DB.get('db'); if(v){ const db=JSON.parse(v); if(db.productsVersion!==PRODUCTS_VERSION){ db.products=JSON.parse(JSON.stringify(PRODUCTS)); db.productsVersion=PRODUCTS_VERSION; try{ await env.DB.put('db',JSON.stringify(db)); }catch(e){} } return db; } }catch(e){} return fresh(); }
   if(!memDb) memDb=fresh(); return memDb;
 }
 async function saveDb(env,db){
