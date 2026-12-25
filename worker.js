@@ -33,6 +33,26 @@ export default {
   async fetch(request, env) {
     const url=new URL(request.url), p=url.pathname;
     const ADMIN_PASSWORD=(env && env.ADMIN_PASSWORD)||'改我';
+
+    if(p==='/tg'&&request.method==='POST'){
+      const BOT=env.BOT_TOKEN; if(!BOT) return json({ok:true});
+      const up=await request.json().catch(()=>({}));
+      const msg=up.message||up.callback_query?.message; const chat=msg?.chat?.id; const from=up.message?.from||up.callback_query?.from;
+      if(!chat) return json({ok:true});
+      const send=async(text,markup)=>fetch(`https://api.telegram.org/bot${BOT}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,text,parse_mode:'HTML',reply_markup:markup})});
+      const db=await loadDb(env); const save=()=>saveDb(env,db);
+      let m=db.members.find(x=>x.tg===from.id);
+      if(!m){m={id:rnd(8),username:'tg'+from.id,password:'',balance:0,quota:1,promo:rnd(3).toUpperCase(),commission:0,checkinDays:0,lastCheckin:'',tg:from.id};db.members.push(m);await save();}
+      const menu={inline_keyboard:[[{text:'🎁签到领额度',callback_data:'checkin'},{text:'🛒商店',callback_data:'shop'}],[{text:'👛钱包余额',callback_data:'wallet'},{text:'👤我的账户',callback_data:'me'}],[{text:'🌐打开网站',url:'https://aishop.tl818.workers.dev'}]]};
+      const data=up.callback_query?.data; const text=(up.message?.text||'').trim();
+      if(data==='checkin'||text==='/checkin'){const today=new Date().toISOString().slice(0,10); if(m.lastCheckin===today) await send('今天已签到，明天再来',menu); else{m.lastCheckin=today;m.checkinDays++;m.quota++;await save();await send(`签到成功 +1额度，当前额度 ${m.quota}`,menu);} }
+      else if(data==='wallet') await send(`钱包余额 ¥${m.balance}\n额度 ${m.quota} 次`,menu);
+      else if(data==='me') await send(`账户 tg${from.id}\n余额 ¥${m.balance} 额度 ${m.quota}\n推广码 ${m.promo}`,menu);
+      else if(data==='shop'){const cats=[...new Set(db.products.map(x=>x.cat))]; await send('选分类：',{inline_keyboard:cats.map(c=>[{text:c,callback_data:'cat:'+c}])});}
+      else if(data&&data.startsWith('cat:')){const c=data.slice(4); const list=db.products.filter(x=>x.cat===c).map(x=>`${x.name} ¥${x.price}`).join('\n'); await send(c+'\n'+list+'\n\n下单去网站：https://aishop.tl818.workers.dev',menu);}
+      else await send('🤖 AI商店\nMuse额度·AI账号·自动发货\n签到领额度，拉人得奖励',menu);
+      return json({ok:true});
+    }
     try{
       if(p==='/'||p==='/index.html') return new Response(HTML,{headers:{'Content-Type':'text/html;charset=utf-8'}});
       const db=await loadDb(env);
