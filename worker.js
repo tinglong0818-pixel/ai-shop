@@ -19,7 +19,7 @@ const PRODUCTS_VERSION='2026-12-26-sync5';
 const fresh=()=>({products:JSON.parse(JSON.stringify(PRODUCTS)),productsVersion:PRODUCTS_VERSION,members:[],orders:[],settings:{wechatQr:'',alipayQr:'',wechatAccount:'',alipayAccount:'',service:'@TL8188'},sessions:{}});
 let memDb=null;
 async function loadDb(env){
-  if(env && env.DB){ try{ const v=await env.DB.get('db'); if(v){ const db=JSON.parse(v); if(db.productsVersion!==PRODUCTS_VERSION){ db.products=JSON.parse(JSON.stringify(PRODUCTS)); db.productsVersion=PRODUCTS_VERSION; try{ await env.DB.put('db',JSON.stringify(db)); }catch(e){} } return db; } }catch(e){} return fresh(); }
+  if(env && env.DB){ try{ const v=await env.DB.get('db'); if(v){ const db=JSON.parse(v); db.settings=db.settings||{}; if(!db.settings.service) db.settings.service='@TL8188'; if(db.productsVersion!==PRODUCTS_VERSION){ db.products=JSON.parse(JSON.stringify(PRODUCTS)); db.productsVersion=PRODUCTS_VERSION; try{ await env.DB.put('db',JSON.stringify(db)); }catch(e){} } return db; } }catch(e){} return fresh(); }
   if(!memDb) memDb=fresh(); return memDb;
 }
 async function saveDb(env,db){
@@ -30,6 +30,12 @@ const rnd=n=>{const a=new Uint8Array(n);crypto.getRandomValues(a);return [...a].
 async function hash(s){const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return [...new Uint8Array(buf)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 const json=(o,c=200)=>new Response(JSON.stringify(o),{status:c,headers:{'Content-Type':'application/json;charset=utf-8'}});
 const pub=m=>m&&{id:m.id,username:m.username,balance:m.balance,quota:m.quota,promo:m.promo,commission:m.commission};
+const PAY_LABEL={wechat:'微信',alipay:'支付宝',balance:'钱包余额',usdt:'USDT'};
+async function notifyOwner(env,db,text){
+  const BOT=env&&env.BOT_TOKEN; const id=db&&db.settings&&db.settings.ownerTgId;
+  if(!BOT||!id) return;
+  try{ await fetch(`https://api.telegram.org/bot${BOT}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:id,text})}); }catch(e){}
+}
 
 export default {
   async fetch(request, env) {
@@ -43,6 +49,8 @@ export default {
       if(!chat) return json({ok:true});
       const send=async(text,markup)=>fetch(`https://api.telegram.org/bot${BOT}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,text,parse_mode:'HTML',reply_markup:markup})});
       const db=await loadDb(env); const save=()=>saveDb(env,db);
+      let ownerJustBound=false;
+      if(from&&from.username&&from.username.toLowerCase()==='tl8188'&&db.settings.ownerTgId!==from.id){db.settings.ownerTgId=from.id;ownerJustBound=true;await save();}
       let m=db.members.find(x=>x.tg===from.id);
       if(!m){m={id:rnd(8),username:'tg'+from.id,password:'',balance:0,quota:1,promo:rnd(3).toUpperCase(),commission:0,checkinDays:0,lastCheckin:'',tg:from.id};db.members.push(m);await save();}
       const menu={inline_keyboard:[[{text:'🛒商店',callback_data:'shop'}],[{text:'👛钱包余额',callback_data:'wallet'},{text:'👤我的账户',callback_data:'me'}],[{text:'🌐打开网站',url:'https://aishop.tl818.workers.dev'}]]};
@@ -52,10 +60,10 @@ export default {
       else if(data==='shop'){const cats=[...new Set(db.products.map(x=>x.cat))]; await send('选分类：',{inline_keyboard:cats.map(c=>[{text:c,callback_data:'cat:'+c}])});}
       else if(data&&data.startsWith('cat:')){const c=data.slice(4); await send(c+' 选商品：',{inline_keyboard:db.products.filter(x=>x.cat===c).map(x=>[{text:`${x.name} ¥${x.price}`,callback_data:'buy:'+x.id}])});}
       else if(data&&data.startsWith('buy:')){const prod=db.products.find(x=>x.id===+data.slice(4)); if(prod) await send(`${prod.name}\n价格 ¥${prod.price} 库存 ${prod.stock}\n余额 ¥${m.balance}`,{inline_keyboard:[[{text:'💰余额支付',callback_data:'payb:'+prod.id}],[ {text:'📱微信/支付宝扫码',callback_data:'payq:'+prod.id}],[{text:'💵USDT支付',callback_data:'payu:'+prod.id}]]});}
-      else if(data&&data.startsWith('payb:')){const prod=db.products.find(x=>x.id===+data.slice(5)); if(!prod||prod.stock<=0) await send('无库存',menu); else if(m.balance<prod.price) await send(`余额不足 ¥${m.balance}，先扫码充值或直接扫码买`,menu); else{m.balance=+(m.balance-prod.price).toFixed(2);prod.stock--;const o={id:'O'+Date.now(),memberId:m.id,product:prod.name,amount:prod.price,status:'待发货',card:'',type:'product'};db.orders.push(o);await save();await send(`下单成功 ${o.id}\n${prod.name} ¥${prod.price}\n客服发货 @TL8188`,menu);}}
-      else if(data&&data.startsWith('payq:')){const prod=db.products.find(x=>x.id===+data.slice(5)); if(prod){const o={id:'O'+Date.now(),memberId:m.id,product:prod.name,amount:prod.price,status:'待付款',card:'',type:'product'};db.orders.push(o);await save(); const qr=db.settings.wechatQr||db.settings.alipayQr; if(qr&&qr.startsWith('data:image')){await fetch(`https://api.telegram.org/bot${BOT}/sendPhoto`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,photo:qr,caption:`订单 ${o.id}\n${prod.name} ¥${prod.price}\n扫码付款备注订单号，付完联系客服 @TL8188`})});} else await send(`订单 ${o.id}\n${prod.name} ¥${prod.price}\n收款码未上传，联系客服付款 @TL8188`,menu);}}
-      else if(data&&data.startsWith('payu:')){const prod=db.products.find(x=>x.id===+data.slice(5)); if(prod){const o={id:'O'+Date.now(),memberId:m.id,product:prod.name,amount:prod.price,status:'待付款',card:'',type:'product'};db.orders.push(o);await save();await send(`订单 ${o.id}\n${prod.name} ¥${prod.price}\nUSDT TRC20 地址：\nTX6WzHruCTFdK8zMxVe7T9WCQnq9YL4gW1\n按实时汇率付等值USDT，付完联系客服 @TL8188`,menu);}}
-      else await send('🤖 AI商店\nMuse额度·AI账号·自动发货\n拉人得奖励',menu);
+      else if(data&&data.startsWith('payb:')){const prod=db.products.find(x=>x.id===+data.slice(5)); if(!prod||prod.stock<=0) await send('无库存',menu); else if(m.balance<prod.price) await send(`余额不足 ¥${m.balance}，先扫码充值或直接扫码买`,menu); else{m.balance=+(m.balance-prod.price).toFixed(2);prod.stock--;const o={id:'O'+Date.now(),memberId:m.id,product:prod.name,amount:prod.price,status:'待发货',card:'',type:'product'};db.orders.push(o);await save();await notifyOwner(env,db,`🔔 新订单 ${o.id}\n商品：${prod.name}\n金额：¥${prod.price}\n付款：钱包余额（已扣）\n客户：${from.username?'@'+from.username:'tg'+from.id}`);await send(`下单成功 ${o.id}\n${prod.name} ¥${prod.price}\n客服发货 @TL8188`,menu);}}
+      else if(data&&data.startsWith('payq:')){const prod=db.products.find(x=>x.id===+data.slice(5)); if(prod){const o={id:'O'+Date.now(),memberId:m.id,product:prod.name,amount:prod.price,status:'待付款',card:'',type:'product'};db.orders.push(o);await save();await notifyOwner(env,db,`🔔 新订单 ${o.id}\n商品：${prod.name}\n金额：¥${prod.price}\n付款：微信/支付宝扫码（待付款）\n客户：${from.username?'@'+from.username:'tg'+from.id}`); const qr=db.settings.wechatQr||db.settings.alipayQr; if(qr&&qr.startsWith('data:image')){await fetch(`https://api.telegram.org/bot${BOT}/sendPhoto`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,photo:qr,caption:`订单 ${o.id}\n${prod.name} ¥${prod.price}\n扫码付款备注订单号，付完联系客服 @TL8188`})});} else await send(`订单 ${o.id}\n${prod.name} ¥${prod.price}\n收款码未上传，联系客服付款 @TL8188`,menu);}}
+      else if(data&&data.startsWith('payu:')){const prod=db.products.find(x=>x.id===+data.slice(5)); if(prod){const o={id:'O'+Date.now(),memberId:m.id,product:prod.name,amount:prod.price,status:'待付款',card:'',type:'product'};db.orders.push(o);await save();await notifyOwner(env,db,`🔔 新订单 ${o.id}\n商品：${prod.name}\n金额：¥${prod.price}\n付款：USDT（待付款）\n客户：${from.username?'@'+from.username:'tg'+from.id}`);await send(`订单 ${o.id}\n${prod.name} ¥${prod.price}\nUSDT TRC20 地址：\nTX6WzHruCTFdK8zMxVe7T9WCQnq9YL4gW1\n按实时汇率付等值USDT，付完联系客服 @TL8188`,menu);}}
+      else await send('🤖 AI商店\nMuse额度·AI账号·自动发货\n拉人得奖励'+(ownerJustBound?'\n\n✅ 店主通知已绑定，以后有订单我第一时间发给你':''),menu);
       return json({ok:true});
     }
     try{
@@ -86,7 +94,9 @@ export default {
         if(!me) return json({error:'未登录'},401);
         if(![5,10,20,50].includes(+b.amount)) return json({error:'充值档位5/10/20/50'},400);
         const o={id:'R'+Date.now(),type:'recharge',memberId:me.id,username:me.username,amount:+b.amount,pay:b.pay||'wechat',status:'待付款',queryCode:rnd(3),created:new Date().toISOString()};
-        db.orders.push(o); await save(); return json({order:o});
+        db.orders.push(o); await save();
+        await notifyOwner(env,db,`🔔 充值订单 ${o.id}\n金额：¥${o.amount}\n付款：${PAY_LABEL[o.pay]||o.pay}（待付款）\n会员：${me.username}`);
+        return json({order:o});
       }
       if(p==='/api/order'){
         const prod=db.products.find(x=>x.id===+b.productId);
@@ -100,7 +110,9 @@ export default {
         const o={id:'O'+Date.now(),type:'product',memberId:me?me.id:'',username:me?me.username:(b.contact||'游客'),productId:prod.id,productName:prod.name,amount:prod.price,pay:b.pay||'wechat',promo:b.promo||'',status:b.pay==='balance'?'已付款待发货':'待付款',queryCode:rnd(3),card:'',created:new Date().toISOString()};
         prod.stock--; db.orders.push(o);
         if(b.promo){const inv=db.members.find(x=>x.promo===b.promo); if(inv) inv.commission=+(inv.commission+prod.price*0.25).toFixed(2);}
-        await save(); return json({order:o});
+        await save();
+        await notifyOwner(env,db,`🔔 新订单 ${o.id}\n商品：${o.productName}\n金额：¥${o.amount}\n付款：${PAY_LABEL[o.pay]||o.pay}${o.pay==='balance'?'（已扣）':'（待付款）'}\n客户：${o.username}${b.contact&&b.contact!==o.username?' / '+b.contact:''}`);
+        return json({order:o});
       }
       if(p==='/api/query'){
         const o=db.orders.find(x=>x.id===b.id&&x.queryCode===b.code);
