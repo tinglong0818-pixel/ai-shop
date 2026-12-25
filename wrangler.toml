@@ -1,0 +1,14 @@
+name = "aishop"
+main = "worker.js"
+compatibility_date = "2024-12-01"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "DB"
+id = "745a59cb2ab64481bd8ceeff6e4e0b77"
+
+
+
+
+
+
