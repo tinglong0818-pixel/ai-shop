@@ -2,7 +2,7 @@
 // AI商店 Cloudflare Workers 单文件版
 // 部署: wrangler deploy ; 后台密码: wrangler secret put ADMIN_PASSWORD
 // 持久化: 绑定 KV 命名空间为 DB 后数据存 KV(JSON键 "db")，未绑定则内存（重启/回收后重置）
-const HTML = "<!doctype html><html lang=\"zh\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>AI商店</title>\n<style>body{font-family:system-ui;margin:0;background:#0f1115;color:#eee}header{padding:16px;background:#171b22;position:sticky;top:0}h1{margin:0;font-size:22px}.sub{color:#9aa;font-size:13px}nav{display:flex;gap:8px;overflow:auto;padding:10px 16px}button{background:#232833;color:#eee;border:1px solid #333;border-radius:20px;padding:7px 14px;cursor:pointer}button.on{background:#f5c518;color:#111}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;padding:16px}.card{background:#171b22;border:1px solid #262c38;border-radius:14px;padding:14px}.price{color:#f5c518;font-size:20px;font-weight:700}.buy{background:#f5c518;color:#111;width:100%;margin-top:10px;border-radius:10px;padding:10px;font-weight:700}input,select{width:100%;padding:10px;margin:6px 0;border-radius:8px;border:1px solid #333;background:#0f1115;color:#eee;box-sizing:border-box}.modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center}.box{background:#171b22;padding:20px;border-radius:16px;width:min(440px,92vw);max-height:90vh;overflow:auto}.qr{width:220px;height:220px;object-fit:contain;background:#fff;border-radius:10px;display:block;margin:10px auto}section{padding:16px}table{width:100%;font-size:13px}td,th{padding:6px;border-bottom:1px solid #262c38;text-align:left}</style></head>\n<body><header><h1>🤖 AI商店</h1><div class=\"sub\">AI账号与虚拟产品 · 自动发货 · 客服 <span id=\"svc\"></span> <a href=\"https://qm.qq.com/q/mIdN1RlSyA\" target=\"_blank\" style=\"color:#12b7f5;text-decoration:none;font-weight:700\">🐧QQ联系</a> <a href=\"https://t.me/TL8188\" target=\"_blank\" style=\"color:#229ed9;text-decoration:none;font-weight:700\">✈️TG联系</a> <span style=\"color:#26a17b;font-weight:700\">💵支持USDT</span></div>\n<div style=\"margin-top:10px\"><button onclick=\"show('shop')\">商店</button> <button onclick=\"show('account')\">我的账户</button> <button onclick=\"show('query')\">查订单</button> <button onclick=\"show('admin')\">后台</button> <span id=\"who\"></span></div></header>\n<div id=\"shop\"><nav id=\"cats\"></nav><div class=\"grid\" id=\"grid\"></div></div>\n<section id=\"account\" style=\"display:none\"></section>\n<section id=\"query\" style=\"display:none\"><h3>查订单</h3><input id=\"qid\" placeholder=\"订单号\"><input id=\"qcode\" placeholder=\"查询码\"><button class=\"buy\" onclick=\"queryOrder()\">查询</button><pre id=\"qres\"></pre></section>\n<section id=\"admin\" style=\"display:none\"></section>\n<div class=\"modal\" id=\"modal\"><div class=\"box\" id=\"mbox\"></div></div>\n<script>\nlet shop,cat='全部',token=localStorage.token||'',me=null;\nconst $=id=>document.getElementById(id);\nasync function api(p,m='GET',b,h={}){const r=await fetch(p,{method:m,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...h},body:b?JSON.stringify(b):undefined});const j=await r.json();if(!r.ok)throw j.error||'失败';return j}\nfunction show(s){['shop','account','query','admin'].forEach(x=>$(x).style.display=x===s?'block':'none');if(s==='account')renderAccount();if(s==='admin')renderAdmin()}\nasync function load(){shop=await api('/api/shop');$('svc').textContent=shop.settings.service;const cats=['全部',...new Set(shop.products.map(p=>p.cat))];\n $('cats').innerHTML=cats.map(c=>`<button class=\"${c===cat?'on':''}\" onclick=\"cat='${c}';load()\">${c}</button>`).join('');\n $('grid').innerHTML=shop.products.filter(p=>cat==='全部'||p.cat===cat).map(p=>`<div class=\"card\"><div class=\"sub\">${p.cat} · 库存${p.stock}</div><h3>${p.name}</h3><div class=\"sub\" style=\"white-space:pre-line\">${p.desc}</div><div class=\"price\">¥${p.price}</div><button class=\"buy\" onclick=\"buy(${p.id})\">购买</button></div>`).join('');\n if(token){try{me=(await api('/api/me')).member;$('who').textContent=me.username+' 余额¥'+me.balance}catch{token='';localStorage.token=''}}}\nfunction modal(h){$('mbox').innerHTML=h;$('modal').style.display='flex'}\nfunction closeM(){$('modal').style.display='none';load()}\nfunction buy(id){const p=shop.products.find(x=>x.id===id);modal(`<h3>${p.name}</h3><div class=\"price\">¥${p.price}</div>\n <input id=\"contact\" placeholder=\"联系方式（游客必填）\">${/邀请码秒充|CDK/.test(p.name)?'<input id=\"inviteCode\" placeholder=\"你的Muse邀请码（必填，直充到这个码）\">':''}<input id=\"promo\" placeholder=\"推广码（选填）\">\n <select id=\"pay\"><option value=\"wechat\">微信支付</option><option value=\"alipay\">支付宝</option><option value=\"balance\">钱包余额</option><option value=\"usdt\">USDT (TRC20)</option></select>\n <button class=\"buy\" onclick=\"doBuy(${id})\">提交订单</button><button onclick=\"closeM()\">取消</button>`)}\nasync function doBuy(id){const ic=$('inviteCode');if(ic&&!ic.value.trim()){alert('请填写你的Muse邀请码');ic.focus();return}try{const pay=$('pay').value;const {order}=await api('/api/order','POST',{productId:id,pay,contact:$('contact').value,promo:$('promo').value,inviteCode:ic?ic.value.trim():''});payView(order,pay)}catch(e){alert(e)}}\nfunction payView(o,pay){const qr=pay==='wechat'?shop.settings.wechatQr:pay==='alipay'?shop.settings.alipayQr:'';\n const acc=pay==='wechat'?shop.settings.wechatAccount:shop.settings.alipayAccount;\n modal(`<h3>订单 ${o.id}</h3><p>应付 ¥${o.amount} · 查询码 <b>${o.queryCode}</b>（保存好）</p>\n ${pay==='usdt'?'<p>USDT TRC20 地址：<br><b>TX6WzHruCTFdK8zMxVe7T9WCQnq9YL4gW1</b><br>按实时汇率付等值USDT，付完联系客服</p>':pay==='balance'?'<p>余额已扣，等待发货，凭订单号+查询码查卡密。</p>':qr?`<img class=\"qr\" src=\"${qr}\"><p>扫码付款，备注订单号 ${o.id}</p>${acc?'<p>'+acc+'</p>':''}`:'<p>收款码还没上传，找客服确认付款 '+shop.settings.service+'</p>'}\n <button class=\"buy\" onclick=\"closeM()\">完成</button>`)}\nasync function queryOrder(){try{const {order}=await api('/api/query','POST',{id:$('qid').value,code:$('qcode').value});$('qres').textContent=JSON.stringify(order,null,2)}catch(e){alert(e)}}\nasync function renderAccount(){if(!me){$('account').innerHTML=`<h3>登录 / 注册</h3><input id=\"u\" placeholder=\"用户名\"><input id=\"pw\" type=\"password\" placeholder=\"密码\"><input id=\"inv\" placeholder=\"邀请/推广码（选填）\">\n <button class=\"buy\" onclick=\"auth('/api/login')\">登录</button><button class=\"buy\" onclick=\"auth('/api/register')\">注册（送1次额度）</button>`;return}\n const {orders}=await api('/api/me');\n $('account').innerHTML=`<h3>${me.username}</h3><p>钱包余额 ¥${me.balance} · 额度 ${me.quota}次 · 佣金 ¥${me.commission}</p>\n <p>我的推广码 <b>${me.promo}</b>（拉1人+3次，佣金25%）</p>\n <button onclick=\"logout()\">退出</button>\n <h4>钱包充值（只购店内，不退款）</h4>${[5,10,20,50].map(a=>`<button onclick=\"recharge(${a})\">¥${a}</button>`).join(' ')}\n <h4>我的订单</h4><table>${orders.map(o=>`<tr><td>${o.id}</td><td>${o.productName||'充值'}</td><td>¥${o.amount}</td><td>${o.status}</td><td>${o.card||''}</td></tr>`).join('')}</table>`}\nasync function auth(p){try{const r=await api(p,'POST',{username:$('u').value,password:$('pw').value,invite:$('inv').value});token=r.token;localStorage.token=token;me=r.member;load();renderAccount()}catch(e){alert(e)}}\nfunction logout(){token='';me=null;localStorage.token='';load();renderAccount()}\nasync function recharge(a){const pay=prompt('付款方式 wechat/alipay','wechat');try{const {order}=await api('/api/recharge','POST',{amount:a,pay});payView(order,pay)}catch(e){alert(e)}}\nasync function renderAdmin(){const pw=sessionStorage.admin||prompt('后台密码');if(!pw)return;sessionStorage.admin=pw;\n try{const d=await api('/api/admin/data','GET',null,{'x-admin':pw});window._admin=d;\n $('admin').innerHTML=`<h3>后台</h3><p>订单${d.stats.orders} 会员${d.stats.members} 已收款¥${d.stats.sales}</p>\n <h4>收款码上传</h4>微信<input type=\"file\" accept=\"image/*\" onchange=\"upQr(this,'wechatQr')\">支付宝<input type=\"file\" accept=\"image/*\" onchange=\"upQr(this,'alipayQr')\">\n <input id=\"svcIn\" placeholder=\"客服\" value=\"${d.settings.service}\"><button onclick=\"saveSettings()\">保存客服</button>\n <h4>订单</h4><table>${d.orders.map(o=>`<tr><td>${o.id}</td><td>${o.username}</td><td>${o.productName||'充值'}</td><td>¥${o.amount}</td><td>${o.pay}</td><td>${o.status}</td><td>${o.inviteCode?'邀请码:'+o.inviteCode:''}</td><td><button onclick=\"ship('${o.id}')\">确认到账/发货</button></td></tr>`).join('')}</table>\n <h4>会员</h4><table>${d.members.map(m=>`<tr><td>${m.username}</td><td>余额<input id=\"bal-${m.id}\" value=\"${m.balance}\" style=\"width:80px\"></td><td>额度<input id=\"quo-${m.id}\" value=\"${m.quota}\" style=\"width:60px\"></td><td><button onclick=\"saveMember('${m.id}')\">保存</button></td></tr>`).join('')}</table>\n <h4>商品改价/库存</h4><table>${d.products.map(p=>`<tr><td>${p.name}</td><td><input id=\"pr-${p.id}\" value=\"${p.price}\" style=\"width:80px\"></td><td><input id=\"st-${p.id}\" value=\"${p.stock}\" style=\"width:70px\"></td><td><button onclick=\"saveProd(${p.id})\">保存</button></td></tr>`).join('')}</table>`;\n }catch(e){alert(e);sessionStorage.admin=''}}\nconst ah=()=>({'x-admin':sessionStorage.admin});\nasync function ship(id){const card=prompt('卡密（留空自动生成）','');await api('/api/admin/ship','POST',{id,card},ah());renderAdmin()}\nasync function saveProd(id){await api('/api/admin/product','POST',{id,price:+$('pr-'+id).value,stock:+$('st-'+id).value},ah());alert('已保存');load()}\nasync function saveMember(id){await api('/api/admin/member','POST',{id,balance:+$('bal-'+id).value,quota:+$('quo-'+id).value},ah());alert('已保存')}\nasync function saveSettings(){await api('/api/admin/settings','POST',{service:$('svcIn').value},ah());alert('已保存');load()}\nfunction upQr(input,key){const f=input.files[0];const r=new FileReader();r.onload=async()=>{await api('/api/admin/settings','POST',{[key]:r.result},ah());alert('收款码已上传');load()};r.readAsDataURL(f)}\nload();\n</script></body></html>\n";
+const HTML = "<!doctype html><html lang=\"zh\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>AI商店</title>\n<style>body{font-family:system-ui;margin:0;background:#0f1115;color:#eee}header{padding:16px;background:#171b22;position:sticky;top:0}h1{margin:0;font-size:22px}.sub{color:#9aa;font-size:13px}nav{display:flex;gap:8px;overflow:auto;padding:10px 16px}button{background:#232833;color:#eee;border:1px solid #333;border-radius:20px;padding:7px 14px;cursor:pointer}button.on{background:#f5c518;color:#111}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;padding:16px}.card{background:#171b22;border:1px solid #262c38;border-radius:14px;padding:14px}.price{color:#f5c518;font-size:20px;font-weight:700}.buy{background:#f5c518;color:#111;width:100%;margin-top:10px;border-radius:10px;padding:10px;font-weight:700}input,select{width:100%;padding:10px;margin:6px 0;border-radius:8px;border:1px solid #333;background:#0f1115;color:#eee;box-sizing:border-box}.modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center}.box{background:#171b22;padding:20px;border-radius:16px;width:min(440px,92vw);max-height:90vh;overflow:auto}.qr{width:220px;height:220px;object-fit:contain;background:#fff;border-radius:10px;display:block;margin:10px auto}section{padding:16px}table{width:100%;font-size:13px}td,th{padding:6px;border-bottom:1px solid #262c38;text-align:left}</style></head>\n<body><header><h1>🤖 AI商店</h1><div class=\"sub\">AI账号与虚拟产品 · 自动发货 · 客服 <span id=\"svc\"></span> <a href=\"https://qm.qq.com/q/mIdN1RlSyA\" target=\"_blank\" style=\"color:#12b7f5;text-decoration:none;font-weight:700\">🐧QQ联系</a> <a href=\"https://t.me/TL8188\" target=\"_blank\" style=\"color:#229ed9;text-decoration:none;font-weight:700\">✈️TG联系</a> <span style=\"color:#26a17b;font-weight:700\">💵支持USDT</span></div>\n<div style=\"margin-top:10px\"><button onclick=\"show('shop')\">商店</button> <button onclick=\"show('account')\">我的账户</button> <button onclick=\"show('query')\">查订单</button> <button onclick=\"show('admin')\">后台</button> <span id=\"who\"></span></div></header>\n<div id=\"shop\"><nav id=\"cats\"></nav><div class=\"grid\" id=\"grid\"></div></div>\n<section id=\"account\" style=\"display:none\"></section>\n<section id=\"query\" style=\"display:none\"><h3>查订单</h3><input id=\"qid\" placeholder=\"订单号\"><input id=\"qcode\" placeholder=\"查询码\"><button class=\"buy\" onclick=\"queryOrder()\">查询</button><pre id=\"qres\"></pre></section>\n<section id=\"admin\" style=\"display:none\"></section>\n<div class=\"modal\" id=\"modal\"><div class=\"box\" id=\"mbox\"></div></div>\n<script>\nlet shop,cat='全部',token=localStorage.token||'',me=null;\nconst $=id=>document.getElementById(id);\nasync function api(p,m='GET',b,h={}){const r=await fetch(p,{method:m,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...h},body:b?JSON.stringify(b):undefined});const j=await r.json();if(!r.ok)throw j.error||'失败';return j}\nfunction show(s){['shop','account','query','admin'].forEach(x=>$(x).style.display=x===s?'block':'none');if(s==='account')renderAccount();if(s==='admin')renderAdmin()}\nasync function load(){shop=await api('/api/shop');$('svc').textContent=shop.settings.service;const cats=['全部',...new Set(shop.products.map(p=>p.cat))];\n $('cats').innerHTML=cats.map(c=>`<button class=\"${c===cat?'on':''}\" onclick=\"cat='${c}';load()\">${c}</button>`).join('');\n $('grid').innerHTML=shop.products.filter(p=>cat==='全部'||p.cat===cat).map(p=>`<div class=\"card\"><div class=\"sub\">${p.cat} · 库存${p.stock}</div><h3>${p.name}</h3><div class=\"sub\" style=\"white-space:pre-line\">${p.desc}</div><div class=\"price\">¥${p.price}</div><button class=\"buy\" onclick=\"buy(${p.id})\">购买</button></div>`).join('');\n if(token){try{me=(await api('/api/me')).member;$('who').textContent=me.username+' 余额¥'+me.balance}catch{token='';localStorage.token=''}}}\nfunction modal(h){$('mbox').innerHTML=h;$('modal').style.display='flex'}\nfunction closeM(){$('modal').style.display='none';load()}\nfunction buy(id){const p=shop.products.find(x=>x.id===id);modal(`<h3>${p.name}</h3><div class=\"price\">¥${p.price}</div>\n <input id=\"contact\" placeholder=\"联系方式（游客必填）\">${/邀请码秒充|CDK/.test(p.name)?'<input id=\"inviteCode\" placeholder=\"你的Muse邀请码（必填，直充到这个码）\">':''}<input id=\"promo\" placeholder=\"推广码（选填）\">\n <select id=\"pay\"><option value=\"wechat\">微信支付</option><option value=\"alipay\">支付宝</option><option value=\"balance\">钱包余额</option><option value=\"usdt\">USDT (TRC20)</option></select>\n <button class=\"buy\" onclick=\"doBuy(${id})\">提交订单</button><button onclick=\"closeM()\">取消</button>`)}\nasync function doBuy(id){const ic=$('inviteCode');if(ic&&!ic.value.trim()){alert('请填写你的Muse邀请码');ic.focus();return}try{const pay=$('pay').value;const {order}=await api('/api/order','POST',{productId:id,pay,contact:$('contact').value,promo:$('promo').value,inviteCode:ic?ic.value.trim():''});payView(order,pay)}catch(e){alert(e)}}\nfunction payView(o,pay){const qr=pay==='wechat'?shop.settings.wechatQr:pay==='alipay'?shop.settings.alipayQr:'';\n const acc=pay==='wechat'?shop.settings.wechatAccount:shop.settings.alipayAccount;\n modal(`<h3>订单 ${o.id}</h3><p>应付 ¥${o.amount} · 查询码 <b>${o.queryCode}</b>（保存好）</p>\n ${pay==='usdt'?'<p>USDT TRC20 地址：<br><b>TX6WzHruCTFdK8zMxVe7T9WCQnq9YL4gW1</b><br>按实时汇率付等值USDT，付完联系客服</p>':pay==='balance'?'<p>余额已扣，等待发货，凭订单号+查询码查卡密。</p>':qr?`<img class=\"qr\" src=\"${qr}\"><p>扫码付款，备注订单号 ${o.id}</p>${acc?'<p>'+acc+'</p>':''}`:'<p>收款码还没上传，找客服确认付款 '+shop.settings.service+'</p>'}\n <button class=\"buy\" onclick=\"closeM()\">完成</button>`)}\nasync function queryOrder(){try{const {order}=await api('/api/query','POST',{id:$('qid').value,code:$('qcode').value});$('qres').textContent=JSON.stringify(order,null,2)}catch(e){alert(e)}}\nasync function renderAccount(){if(!me){$('account').innerHTML=`<h3>登录 / 注册</h3><input id=\"u\" placeholder=\"用户名\"><input id=\"pw\" type=\"password\" placeholder=\"密码\"><input id=\"inv\" placeholder=\"邀请/推广码（选填）\">\n <button class=\"buy\" onclick=\"auth('/api/login')\">登录</button><button class=\"buy\" onclick=\"auth('/api/register')\">注册（送1次额度）</button>`;return}\n const {orders}=await api('/api/me');\n $('account').innerHTML=`<h3>${me.username}</h3><p>钱包余额 ¥${me.balance} · 额度 ${me.quota}次 · 佣金 ¥${me.commission}</p>\n <p>我的推广码 <b>${me.promo}</b>（拉1人+3次，佣金25%）</p>\n <button onclick=\"logout()\">退出</button>\n <h4>钱包充值（只购店内，不退款）</h4>${[5,10,20,50].map(a=>`<button onclick=\"recharge(${a})\">¥${a}</button>`).join(' ')}\n <h4>我的订单</h4><table>${orders.map(o=>`<tr><td>${o.id}</td><td>${o.productName||'充值'}</td><td>¥${o.amount}</td><td>${o.status}</td><td>${o.card||''}</td></tr>`).join('')}</table>`}\nasync function auth(p){try{const r=await api(p,'POST',{username:$('u').value,password:$('pw').value,invite:$('inv').value});token=r.token;localStorage.token=token;me=r.member;load();renderAccount()}catch(e){alert(e)}}\nfunction logout(){token='';me=null;localStorage.token='';load();renderAccount()}\nasync function recharge(a){const pay=prompt('付款方式 wechat/alipay','wechat');try{const {order}=await api('/api/recharge','POST',{amount:a,pay});payView(order,pay)}catch(e){alert(e)}}\nasync function renderAdmin(){const pw=sessionStorage.admin||prompt('后台密码');if(!pw)return;sessionStorage.admin=pw;\n try{const d=await api('/api/admin/data','GET',null,{'x-admin':pw});window._admin=d;\n $('admin').innerHTML=`<h3>后台</h3><p>订单${d.stats.orders} 会员${d.stats.members} 已收款¥${d.stats.sales}</p>\n <h4>收款码上传</h4>微信<input type=\"file\" accept=\"image/*\" onchange=\"upQr(this,'wechatQr')\">支付宝<input type=\"file\" accept=\"image/*\" onchange=\"upQr(this,'alipayQr')\">\n <input id=\"svcIn\" placeholder=\"客服\" value=\"${d.settings.service}\"><button onclick=\"saveSettings()\">保存客服</button>\n <h4>订单</h4><table>${d.orders.map(o=>`<tr><td>${o.id}</td><td>${o.username}</td><td>${o.productName||'充值'}</td><td>¥${o.amount}</td><td>${o.pay}</td><td>${o.status}</td><td>${o.inviteCode?'邀请码:'+o.inviteCode:''}${o.supplierOrderId?'<br>327单:'+o.supplierOrderId+' '+(o.supplierStatus||''):''}${o.supplierError?'<br><span style=\"color:#f66\">'+String(o.supplierError).replace(/</g,'&lt;')+'</span>':''}</td><td><button onclick=\"ship('${o.id}')\">确认到账/发货</button></td></tr>`).join('')}</table>\n <h4>会员</h4><table>${d.members.map(m=>`<tr><td>${m.username}</td><td>余额<input id=\"bal-${m.id}\" value=\"${m.balance}\" style=\"width:80px\"></td><td>额度<input id=\"quo-${m.id}\" value=\"${m.quota}\" style=\"width:60px\"></td><td><button onclick=\"saveMember('${m.id}')\">保存</button></td></tr>`).join('')}</table>\n <h4>商品改价/库存</h4><table>${d.products.map(p=>`<tr><td>${p.name}</td><td><input id=\"pr-${p.id}\" value=\"${p.price}\" style=\"width:80px\"></td><td><input id=\"st-${p.id}\" value=\"${p.stock}\" style=\"width:70px\"></td><td><button onclick=\"saveProd(${p.id})\">保存</button></td></tr>`).join('')}</table>`;\n }catch(e){alert(e);sessionStorage.admin=''}}\nconst ah=()=>({'x-admin':sessionStorage.admin});\nasync function ship(id){const card=prompt('卡密（留空自动发货：已配327走327，未配自动生成）','');await api('/api/admin/ship','POST',{id,card},ah());renderAdmin()}\nasync function saveProd(id){await api('/api/admin/product','POST',{id,price:+$('pr-'+id).value,stock:+$('st-'+id).value},ah());alert('已保存');load()}\nasync function saveMember(id){await api('/api/admin/member','POST',{id,balance:+$('bal-'+id).value,quota:+$('quo-'+id).value},ah());alert('已保存')}\nasync function saveSettings(){await api('/api/admin/settings','POST',{service:$('svcIn').value},ah());alert('已保存');load()}\nfunction upQr(input,key){const f=input.files[0];const r=new FileReader();r.onload=async()=>{await api('/api/admin/settings','POST',{[key]:r.result},ah());alert('收款码已上传');load()};r.readAsDataURL(f)}\nload();\n</script></body></html>\n";
 const PRODUCTS=[
 ["ChatGPT", "ChatGPT Plus 菲区直充", 146.52, 3, "🛡️ 保修：卡密本身无效可退换；账号状态不符合不支持退款\n❞ 商品说明\n菲律宾区直充，付款后自动发卡密，按使用教程到兑换网址自助兑换到你自己的账号。\n要求：当前为免费个人账号，无生效中的 Go/Plus/Pro/Team 套餐；兑换处理期间不要退出登录、不要改密码、不要自己操作订阅。卡密只发给你本人，不要转发；兑换时只需提供会话信息，不需要密码。\n⚠️ 卡密发出即视为交付，兑换前请确认账号为免费个人账号且无生效套餐；因账号状态不符合导致无法兑换，不支持退款。\n🤝 量大批发：长期拿货 / B端合作私聊客服 @TL8188，报预计数量拿批发价。\n✏️ 请选择数量，或直接输入数字。"],
 ["Muse", "Muse 邀请码秒充（1次=10亿 token）", 0.35, 999, "🛡️ 保修：无保修\n❞ 商品说明\n填你的 Muse 邀请码，机器人自动秒充，1 次 = +10 亿 token，可选 1/5/10/30 次或自定义 1~30 次。\n下单前请先看邀请好友页已兑现次数，只买剩余次数；撞上限/未涨够的部分，差价退回商店余额。申请退款请发充值前和充值后的额度截图。\n• ⚠️ 新注册账号最多只能充 3 次（30 亿），新号请只选 1~3 次，不要买 5/10/30 次\n• 金额太小不能单笔直付，用人民币余额 / USDT 余额扣款\n• 老账号按自己剩余次数购买，账号上限以 Muse 页面显示为准\n• 邀请码填错可免费换绑一次\n• 不要发账号密码，只发邀请码\n遇到问题联系客服@TL8188。\n⚡ 邀请码秒充：填邀请码自动充，1 次 = +10 亿 token，单价 ¥0.27（0.04U）/次。\n金额太小不能单笔直付，用人民币余额 / USDT 余额扣款（充一次余额可多次购买）。\n👇 选择充值次数（也可点自定义输入 1~30）："],
@@ -72,6 +72,111 @@ async function notifyOwner(env,db,text){
   try{ await fetch(`https://api.telegram.org/bot${BOT}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:id,text})}); }catch(e){}
 }
 
+
+// ---- 327 分销 API 自动发货（Key 只从 Cloudflare 环境变量 SHOP327_KEY 读取）----
+const SHOP327_BASE='https://327shop.com/api/partner/v1/reseller';
+const sleep327=ms=>new Promise(r=>setTimeout(r,ms));
+async function shop327(env,method,path,body,extraHeaders){
+const key=env&&env.SHOP327_KEY; if(!key) throw new Error('未配置 SHOP327_KEY');
+const r=await fetch(SHOP327_BASE+path,{method,headers:{'Authorization':'Bearer '+key,'Content-Type':'application/json','User-Agent':'Mozilla/5.0',...(extraHeaders||{})},body:body!=null?JSON.stringify(body):undefined});
+let d=null; try{d=await r.json();}catch(e){}
+if(!r.ok){const msg=(d&&(d.message||d.error||d.detail))||('HTTP '+r.status);const err=new Error(r.status===402?'327余额不足：'+msg:msg);err.status=r.status;throw err;}
+return d;
+}
+const norm327=t=>String(t||'').toLowerCase().replace(/[\s·｜|_\-—–()（）\[\],，.。:：/\\]+/g,'');
+function catalogList327(d){
+if(Array.isArray(d)) return d;
+for(const k of ['products','items','catalog','data','list']) if(d&&Array.isArray(d[k])) return d[k];
+if(d&&d.data&&typeof d.data==='object') return catalogList327(d.data);
+return [];
+}
+function matchCatalog327(list,orderName){
+const target=norm327(orderName); if(!target) return null;
+const isBoost=/邀请码秒充/.test(orderName), isCdk=/CDK/i.test(orderName);
+let best=null,bestScore=0;
+for(const it of list){
+const name=it.name||it.title||it.product_name||''; const n=norm327(name); if(!n) continue;
+const kind=String(it.kind||it.type||'');
+if(isBoost&&!(kind==='muse_boost'||/邀请码秒充/.test(name))) continue;
+if(isCdk&&!(kind==='muse_cdk'||/CDK/i.test(name))) continue;
+let score=0;
+if(n===target) score=100;
+else if(n.includes(target)||target.includes(n)) score=80+Math.min(n.length,target.length);
+else{
+const grams=t=>{const g=new Set();for(let i=0;i<t.length-1;i++)g.add(t.slice(i,i+2));return g;};
+const a=grams(target),b=grams(n);let hit=0;a.forEach(g=>{if(b.has(g))hit++;});
+score=a.size?Math.round(hit/a.size*70):0;
+// 一次性/长效、地区等关键差异词不一致时扣分，避免配错
+for(const w of ['一次性','长效','美国','日本','香港','韩国','新加坡','德国','台湾','加拿大','印尼','哥伦比亚','老号','新号','会员','半年','独享']) if(target.includes(w)!==n.includes(w)) score-=12;
+}
+if(score>bestScore){bestScore=score;best=it;}
+}
+return bestScore>=45?best:null;
+}
+const supplierOrder327=d=>(d&&(d.order||d.data))||d||{};
+function credentialsText327(c){
+if(c==null||c==='') return '';
+if(typeof c==='string') return c;
+if(Array.isArray(c)) return c.map(credentialsText327).filter(Boolean).join('\n');
+if(typeof c==='object') return Object.entries(c).map(([k,v])=>k+': '+(typeof v==='object'?JSON.stringify(v):v)).join('\n');
+return String(c);
+}
+function applySupplier327(o,so){
+if(so.id!=null) o.supplierOrderId=String(so.id);
+if(so.status) o.supplierStatus=String(so.status);
+const cred=credentialsText327(so.credentials);
+if(o.supplierStatus==='delivered'){
+o.card=cred||o.card||'已直充到账（327已发货）';
+o.status='已发货'; delete o.supplierError;
+}else if(['pending','invalid_code','review'].includes(o.supplierStatus)){
+o.status=o.pay==='balance'?'已付款待发货':'待发货';
+o.supplierError=o.supplierStatus==='invalid_code'?'327：邀请码无效，改码后点确认发货重试':o.supplierStatus==='review'?'327：人工处理中':'327：处理中，稍后点确认发货刷新';
+}else if(o.supplierStatus==='refunded'){
+o.status=o.pay==='balance'?'已付款待发货':'待发货';
+o.supplierError='327：已退款到分销余额，需人工处理';
+}
+return o;
+}
+async function pollSupplier327(env,o,times){
+for(let i=0;i<times;i++){
+if(o.supplierStatus!=='pending') break;
+await sleep327(3000);
+try{applySupplier327(o,supplierOrder327(await shop327(env,'GET','/orders/'+encodeURIComponent(o.supplierOrderId))));}
+catch(e){o.supplierError='327查单失败：'+e.message;break;}
+}
+return o;
+}
+// 返回 true=已尝试327（成功/处理中/失败都记录在订单上）；false=无Key，走原手动发货
+async function autoFulfill327(env,o){
+if(!(env&&env.SHOP327_KEY)) return false;
+if(o.type==='recharge') return false;
+try{
+if(o.supplierOrderId&&o.supplierStatus==='invalid_code'&&o.inviteCode){
+applySupplier327(o,supplierOrder327(await shop327(env,'POST','/orders/'+encodeURIComponent(o.supplierOrderId)+'/invite-code',{invite_code:o.inviteCode})));
+await pollSupplier327(env,o,3); return true;
+}
+if(o.supplierOrderId&&['pending','review'].includes(o.supplierStatus)){
+applySupplier327(o,supplierOrder327(await shop327(env,'GET','/orders/'+encodeURIComponent(o.supplierOrderId))));
+await pollSupplier327(env,o,3); return true;
+}
+if(o.supplierStatus==='delivered') return true;
+const list=catalogList327(await shop327(env,'GET','/catalog'));
+const item=matchCatalog327(list,o.productName||o.product||'');
+if(!item) throw new Error('327目录未匹配到商品：'+(o.productName||o.product||''));
+const pid=item.id!=null?item.id:item.product_id;
+const body={product_id:pid,quantity:1};
+if(o.inviteCode) body.invite_code=o.inviteCode;
+else if(item.requires_invite_code) throw new Error('该商品需要邀请码，订单未填');
+const d=await shop327(env,'POST','/orders',body,{'Idempotency-Key':'aishop-'+o.id});
+applySupplier327(o,supplierOrder327(d));
+await pollSupplier327(env,o,3);
+}catch(e){
+o.supplierError='327自动发货失败：'+e.message;
+if(o.status!=='已发货') o.status=o.pay==='balance'?'已付款待发货':'待发货';
+}
+return true;
+}
+
 export default {
   async fetch(request, env) {
     const url=new URL(request.url), p=url.pathname;
@@ -96,10 +201,10 @@ export default {
         if(pay==='balance'&&m.balance<prod.price){await send(`余额不足 ¥${m.balance}，先扫码充值或直接扫码买`,menu);return;}
         if(pay==='balance'){m.balance=+(m.balance-prod.price).toFixed(2);prod.stock--;}
         const o={id:'O'+Date.now(),memberId:m.id,username:from.username?'@'+from.username:'tg'+from.id,product:prod.name,productName:prod.name,amount:prod.price,pay,inviteCode:inviteCode||'',status:pay==='balance'?'待发货':'待付款',card:'',type:'product',queryCode:rnd(3),created:new Date().toISOString()};
-        db.orders.push(o);await save();
+        db.orders.push(o); if(pay==='balance') await autoFulfill327(env,o); await save();
         await notifyOwner(env,db,`🔔 新订单 ${o.id}\n商品：${prod.name}\n金额：¥${prod.price}\n付款：${pay==='balance'?'钱包余额（已扣）':pay==='usdt'?'USDT（待付款）':'微信/支付宝扫码（待付款）'}\n客户：${o.username}${o.inviteCode?'\nMuse邀请码：'+o.inviteCode:''}`);
         const invLine=o.inviteCode?`\n邀请码：${o.inviteCode}`:'';
-        if(pay==='balance') await send(`下单成功 ${o.id}\n${prod.name} ¥${prod.price}${invLine}\n客服发货 @TL8188`,menu);
+        if(pay==='balance') await send(`下单成功 ${o.id}\n${prod.name} ¥${prod.price}${invLine}\n${o.status==='已发货'?'已发货：'+o.card:'客服发货 @TL8188'}`,menu);
         else if(pay==='usdt') await send(`订单 ${o.id}\n${prod.name} ¥${prod.price}${invLine}\nUSDT TRC20 地址：\nTX6WzHruCTFdK8zMxVe7T9WCQnq9YL4gW1\n按实时汇率付等值USDT，付完联系客服 @TL8188`,menu);
         else{const qr=db.settings.wechatQr||db.settings.alipayQr; if(qr&&qr.startsWith('data:image')){await fetch(`https://api.telegram.org/bot${BOT}/sendPhoto`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,photo:qr,caption:`订单 ${o.id}\n${prod.name} ¥${prod.price}${invLine}\n扫码付款备注订单号，付完联系客服 @TL8188`})});} else await send(`订单 ${o.id}\n${prod.name} ¥${prod.price}${invLine}\n收款码未上传，联系客服付款 @TL8188`,menu);}
       };
@@ -158,7 +263,7 @@ export default {
           me.balance=+(me.balance-prod.price).toFixed(2);
         }
         const o={id:'O'+Date.now(),type:'product',memberId:me?me.id:'',username:me?me.username:(b.contact||'游客'),productId:prod.id,productName:prod.name,amount:prod.price,pay:b.pay||'wechat',promo:b.promo||'',inviteCode,status:b.pay==='balance'?'已付款待发货':'待付款',queryCode:rnd(3),card:'',created:new Date().toISOString()};
-        prod.stock--; db.orders.push(o);
+        prod.stock--; db.orders.push(o); if(b.pay==='balance') await autoFulfill327(env,o);
         if(b.promo){const inv=db.members.find(x=>x.promo===b.promo); if(inv) inv.commission=+(inv.commission+prod.price*0.25).toFixed(2);}
         await save();
         await notifyOwner(env,db,`🔔 新订单 ${o.id}\n商品：${o.productName}\n金额：¥${o.amount}\n付款：${PAY_LABEL[o.pay]||o.pay}${o.pay==='balance'?'（已扣）':'（待付款）'}\n客户：${o.username}${b.contact&&b.contact!==o.username?' / '+b.contact:''}${o.inviteCode?'\nMuse邀请码：'+o.inviteCode:''}`);
@@ -166,7 +271,7 @@ export default {
       }
       if(p==='/api/query'){
         const o=db.orders.find(x=>x.id===b.id&&x.queryCode===b.code);
-        if(!o) return json({error:'订单号或查询码错误'},404);
+        if(!o) return json({error:'订单号或查询码错误'},404); if(o.supplierOrderId&&['pending','review'].includes(o.supplierStatus)&&env.SHOP327_KEY){try{applySupplier327(o,supplierOrder327(await shop327(env,'GET','/orders/'+encodeURIComponent(o.supplierOrderId))));await save();}catch(e){}}
         return json({order:o});
       }
       if(p.startsWith('/api/admin/')){
@@ -176,7 +281,7 @@ export default {
         if(p==='/api/admin/ship'){
           const o=db.orders.find(x=>x.id===b.id); if(!o) return json({error:'订单不存在'},404);
           if(o.type==='recharge'){const m=db.members.find(x=>x.id===o.memberId); if(m)m.balance=+(m.balance+o.amount).toFixed(2); o.status='已到账';}
-          else{o.status='已发货'; o.card=b.card||('CARD-'+rnd(6).toUpperCase());}
+          else if(b.card){o.status='已发货'; o.card=b.card; delete o.supplierError;} else if(await autoFulfill327(env,o)){} else{o.status='已发货'; o.card='CARD-'+rnd(6).toUpperCase();}
           await save(); return json({order:o});
         }
         if(p==='/api/admin/member'){const m=db.members.find(x=>x.id===b.id); if(m){if(b.balance!=null)m.balance=+b.balance; if(b.quota!=null)m.quota=+b.quota;} await save(); return json({ok:true});}
